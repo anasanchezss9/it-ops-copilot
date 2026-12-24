@@ -1,0 +1,23 @@
+command:
+  - python
+  - app.py
+
+# Replace the placeholders with your own workspace objects before deploying.
+env:
+  - name: DATABRICKS_WAREHOUSE_ID
+    valueFrom: sql-warehouse
+
+  - name: GENIE_SPACE_ID
+    value: "<your-genie-space-id>"
+
+  - name: KA_ENDPOINT
+    value: "<your-knowledge-assistant-endpoint>"
+
+  - name: ROUTER_LLM_ENDPOINT
+    value: "databricks-claude-sonnet-4-5"
+
+  - name: CATALOG
+    value: "demo_catalog"
+
+  - name: SCHEMA
+    value: "infra_ti"
