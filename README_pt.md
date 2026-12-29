@@ -1,108 +1,143 @@
-# IT Operations Copilot (Databricks App)
+# Ondolar · Respostas de plantão de TI em uma caixa de chat
 
-Databricks App para um time de infraestrutura de TI. Uma única caixa de chat responde dois tipos de pergunta: perguntas analíticas vão para um espaço **Genie** sobre as tabelas de incidentes, alertas, custos de cloud, SLA e mudanças; perguntas de procedimento vão para um **Knowledge Assistant** sobre os runbooks operacionais. Um roteador com LLM decide para onde cada pergunta vai. Acima do chat há um dashboard executivo.
+> **Português.** Versão principal em inglês: [README.md](README.md). O app abre em inglês;
+> o seletor **EN | PT** no topo troca o idioma no mesmo endereço.
 
-A empresa da demo é a **Ondolar**, um varejista fictício. Todos os dados são sintéticos, gerados por script, com um pico deliberado (incidente e custo na Black Friday). A interface abre em inglês por padrão e tem um seletor **EN | PT** no topo.
+A Ondolar (varejista fictícia) guarda os dados de TI em um lugar e os procedimentos em
+outro. Quando um incidente começa, o analista de plantão precisa de duas coisas: o
+número (quantos incidentes P1 nos últimos 30 dias, qual aplicação mais estoura o SLA) e
+o procedimento (o que fazer quando o site de e-commerce cai). Hoje isso significa um
+dashboard de BI, uma wiki e uma ferramenta de chamados, e o diretor pede o mesmo número
+de novo na manhã seguinte.
 
-Versão em inglês (principal): [README.md](README.md)
+Este build põe as duas coisas atrás de uma caixa de texto. Um roteador de LLM lê cada
+pergunta e a manda para um Genie space sobre as tabelas de incidentes, alertas, custo de
+nuvem, SLA e mudanças (dados), para um Knowledge Assistant sobre dez runbooks
+operacionais (procedimento), ou para os dois quando a resposta precisa do número e dos
+passos. Um dashboard executivo fica acima do chat. A rota aparece em cada resposta, para
+que quem pergunta veja de onde ela veio, e uma rota errada fica visível em vez de
+passar em silêncio.
 
-## O que a demo mostra
+Tudo roda em dados sintéticos: a empresa, os incidentes, os custos, os runbooks e os
+números são fictícios, gerados com semente fixa e um pico de Black Friday.
 
-- **Databricks Apps não é só dashboard.** Um app Dash que também hospeda um agente.
-- **Roteamento entre dado estruturado e documento.** O roteador manda cada pergunta para o Genie (dados) ou para o Knowledge Assistant (runbooks); o mesmo app atende o diretor que quer o número e o analista de plantão que quer o procedimento.
-- **Recursos em vez de IDs fixos.** O SQL warehouse e os endpoints de serving são declarados como recursos do app.
-- **Interface bilíngue.** Inglês por padrão, português sob demanda; as respostas do LLM seguem o idioma escolhido.
+> **Idioma.** O app abre em inglês. O seletor **EN | PT** no topo troca o idioma no mesmo
+> endereço (ou use `?lang=pt`). O README principal está em [README.md](README.md). Os
+> valores das tabelas (unidades de negócio como "Lojas Fisicas", categorias e status)
+> continuam em português, porque são os dados de um varejista brasileiro. A interface, os
+> runbooks, o roteador e os prompts estão em inglês, e as respostas do LLM seguem o idioma
+> escolhido no app.
+
+Um minuto do app ([vídeo, MP4](docs/media/ondolar-infraops-copilot-demo-en.mp4), com
+legendas e cartões em inglês): as abas de visão geral, incidentes e custos, uma pergunta
+de dados roteada para o Genie e uma pergunta de procedimento roteada para o Knowledge
+Assistant, com a rota mostrada em cada resposta.
+
+## Resultados
+
+Retrato do dashboard em 29/12/2026, últimos 30 dias, no conjunto sintético:
+
+| Medida | Valor no dashboard |
+|---|---|
+| Incidentes | 958, sendo 218 P1 |
+| MTTR médio (incidentes resolvidos) | 20,8 h |
+| Alertas ativos (todas as severidades) | 3.196 |
+| Custo de nuvem, AWS + Azure + GCP | R$ 634 mil |
+| Violações de SLA | 24 dias-serviço em violação |
+| Sucesso de mudanças | 96,0% |
+
+Os números vêm das tabelas sintéticas: mostram o app funcionando, não a operação de
+uma empresa real.
 
 ## Arquitetura
 
-```
-                 +--------------------------------------------------+
-                 |        Databricks App (Dash + Bootstrap)          |
-                 |                                                  |
-   Dashboard  <--+  KPIs, gráficos, tabelas  -->  SQL Warehouse      |
-                 |                                                  |
-   Chat       <--+  Roteador LLM (Foundation Model)                  |
-                 |       |                  |                       |
-                 |       v                  v                       |
-                 |    Espaço Genie    Knowledge Assistant           |
-                 +--------------------------------------------------+
-                          |                     |
-                          v                     v
-                 Tabelas Unity Catalog    Volume Unity Catalog
-                 (incidents, alerts,      (10 runbooks, Markdown)
-                  cloud_costs, sla_metrics,
-                  change_requests, servers)
-```
+![Arquitetura: o Databricks App, o LLM roteador, o Genie space e o Knowledge Assistant sobre o warehouse, as tabelas Delta e o Volume de runbooks](docs/img/arquitetura.svg)
 
-## Estrutura do repositório
+1. Uma pergunta no chat vai para o roteador, uma chamada ao Foundation Model com
+   temperatura 0 que responde DATA, RUNBOOK ou BOTH em JSON. Se a resposta não puder ser
+   lida, o roteador assume RUNBOOK.
+2. **DATA**: o Genie space escreve o SQL sobre as seis tabelas Delta, o SQL warehouse
+   executa, e a resposta vem com a tabela e, se pedido, o SQL gerado.
+3. **RUNBOOK**: o Knowledge Assistant responde a partir dos runbooks no Volume, na
+   estrutura sintomas, diagnóstico, mitigação, pós-incidente, e cita o ID do runbook.
+4. **BOTH**: primeiro o runbook, depois o número, na mesma resposta.
+5. O dashboard consulta o warehouse diretamente, com um cache curto (TTL), para a demo
+   não bater no warehouse a cada clique.
 
-| Caminho | O que é |
-|---------|---------|
-| `app/app.py` | Layout Dash, callbacks, textos em EN / PT, interface do chat |
-| `app/agent.py` | Roteador, cliente da Genie Conversation API, cliente do Knowledge Assistant, mensagens bilíngues |
-| `app/data.py` | Camada de acesso ao SQL, com cache simples por tempo |
-| `app/app.yaml` | Comando e variáveis do app (placeholders para preencher) |
-| `app/requirements.txt` | Dependências extras (o runtime do Apps já traz Dash, pandas, requests e o SDK do Databricks) |
-| `runbooks/` | Dez runbooks operacionais em inglês (resposta a incidentes, DR, gestão de mudanças, política de segurança, política de custos, arquitetura). Escritos para a demo; suba para um Volume do Unity Catalog que o Knowledge Assistant indexa |
-| `scripts/generate_infra_data.py` | Gerador de dados sintéticos das seis tabelas (seed fixa, um pico de Black Friday, um incidente crítico). Rode num notebook ou job do Databricks com sessão Spark |
+## O app
 
-## Componentes
+**Visão geral.** KPIs principais, incidentes por dia e por prioridade, e o inventário de
+servidores por provedor.
 
-| Componente | Papel |
-|------------|-------|
-| Schema Unity Catalog `<catálogo>.infra_ti` | Seis tabelas Delta com dados sintéticos (`servers`, `incidents`, `alerts`, `cloud_costs`, `sla_metrics`, `change_requests`) |
-| Volume Unity Catalog `runbooks` | Os dez runbooks em Markdown indexados pelo Knowledge Assistant |
-| SQL warehouse (serverless) | Consultas do dashboard e o Genie |
-| Espaço Genie | Linguagem natural para SQL sobre as seis tabelas, com instruções de negócio e perguntas de exemplo |
-| Knowledge Assistant (Agent Bricks) | Responde a partir dos runbooks, citando o ID do runbook |
-| Foundation Model `databricks-claude-sonnet-4-5` | Roteador de intenção (DATA / RUNBOOK / BOTH) |
-| Databricks Apps | Hospeda o app Dash |
+![Aba Visão geral com KPIs, incidentes por dia e inventário de servidores](docs/img/app-overview.png)
 
-## Configuração
+**Incidentes.** Categoria por prioridade nos últimos 30 dias, e as aplicações com mais
+incidentes.
 
-Definida em `app/app.yaml`. O warehouse entra como recurso do app (`sql-warehouse`).
+![Aba Incidentes com categoria por prioridade e as principais aplicações](docs/img/app-incidents.png)
 
-| Variável | Valor |
-|----------|-------|
-| `DATABRICKS_WAREHOUSE_ID` | do recurso `sql-warehouse` do app |
-| `GENIE_SPACE_ID` | ID do seu espaço Genie |
-| `KA_ENDPOINT` | endpoint de serving do seu Knowledge Assistant |
-| `ROUTER_LLM_ENDPOINT` | endpoint do Foundation Model usado pelo roteador |
-| `CATALOG`, `SCHEMA` | catálogo e schema com as seis tabelas |
+**Custos de nuvem.** Custo diário por provedor nos últimos 90 dias, custo por unidade de
+negócio e os principais serviços de nuvem.
 
-O service principal do app precisa de `CAN_USE` no warehouse, `CAN_QUERY` nos endpoints do roteador e do Knowledge Assistant, e leitura no espaço Genie e nas tabelas.
+![Aba Custos de nuvem com custo diário por provedor](docs/img/app-costs.png)
 
-## Rodar localmente
+## Como rodar
+
+Preencha os valores em `app/app.yaml` (warehouse, Genie space, endpoint do Knowledge
+Assistant, endpoint do roteador, catálogo e schema) e depois:
 
 ```bash
-export DATABRICKS_CONFIG_PROFILE=<seu-perfil-do-cli>
-export DATABRICKS_WAREHOUSE_ID=<warehouse-id>
-export GENIE_SPACE_ID=<genie-space-id>
-export KA_ENDPOINT=<nome-do-endpoint-ka>
-export ROUTER_LLM_ENDPOINT=databricks-claude-sonnet-4-5
-export CATALOG=<catalogo> SCHEMA=infra_ti
+# 1. Dados: gere as seis tabelas e suba os runbooks
+#    rode scripts/generate_infra_data.py num notebook ou job com sessão Spark
+#    suba runbooks/ para um Volume do Unity Catalog chamado runbooks
 
-cd app
-pip install -r requirements.txt
+# 2. Genie space sobre as seis tabelas e Knowledge Assistant sobre o Volume
+#    crie os dois no workspace e anote os IDs e o nome do endpoint
+
+# 3. App: crie o app, vincule o SQL warehouse como resource "sql-warehouse" e dê ao
+#    service principal CAN_USE no warehouse, CAN_QUERY nos endpoints do roteador e do
+#    Knowledge Assistant, e leitura no Genie space e nas tabelas
+
+# 4. Deploy
+databricks apps deploy <nome-do-app> --source-code-path <caminho-no-workspace-da-pasta-app>
+
+# Rodar localmente (opcional)
+cd app && pip install -r requirements.txt
+export DATABRICKS_CONFIG_PROFILE=<seu-perfil-do-cli>
+export DATABRICKS_WAREHOUSE_ID=<id-do-warehouse> GENIE_SPACE_ID=<id-do-genie-space>
+export KA_ENDPOINT=<nome-do-endpoint-ka> ROUTER_LLM_ENDPOINT=databricks-claude-sonnet-4-5
+export CATALOG=<catalogo> SCHEMA=infra_ti
 python app.py          # http://localhost:8080
 ```
 
-## Deploy
+## Como foi construído
 
-1. Gere os dados com `scripts/generate_infra_data.py` e suba `runbooks/` para um Volume.
-2. Crie o espaço Genie sobre as seis tabelas e o Knowledge Assistant sobre o Volume.
-3. Crie o app, adicione os recursos acima e preencha os valores em `app/app.yaml`.
-4. Sincronize a pasta do app para o workspace e faça o deploy (`databricks apps deploy <nome-do-app> --source-code-path <caminho-no-workspace>`).
+- **O roteador só escolhe a rota.** Ele devolve um rótulo, e a ferramenta escolhida faz o
+  trabalho. Cada caminho pode ser verificado sozinho: a resposta do Genie contra o SQL
+  dela, a do Knowledge Assistant contra o runbook que cita.
+- **As regras de negócio ficam no Genie space.** Unidades de negócio, criticidade e o MTTR
+  alvo são instruções do space, não do app; assim "P1" e "violação" têm o mesmo sentido em
+  toda resposta, e a conversa continua entre uma pergunta e outra.
+- **Resources em vez de IDs fixos.** O warehouse é vinculado ao app como resource, então
+  o código não tem ID de warehouse e as permissões acompanham o app.
+- **Armadilha de data.** Os dados gerados terminavam em 1/10/2026, e "últimos 30 dias"
+  ficava vazio na demo. As datas das tabelas de eventos foram deslocadas para frente; os
+  valores e o padrão da Black Friday ficaram iguais.
+- **Idioma em três pontos.** A escolha fica salva no navegador e `?lang=` a força; o
+  Knowledge Assistant recebe uma instrução de idioma a cada pergunta; o roteador e os
+  prompts ficam em inglês, com saída em JSON, para a rota não depender do idioma da
+  pergunta.
 
-## Como usar a demo
+## Ressalvas
 
-- **Overview, Incidentes, Custos Cloud, SLA & Disponibilidade, Mudanças**: as abas do dashboard, com gráficos e tabelas dos últimos 30 a 90 dias.
-- **Chat, pergunta de dados**: "How many P1 incidents did we have in the last 30 days?" (ou a versão em português). Vai para o Genie; a resposta mostra a tabela e o bloco "Ver SQL gerado".
-- **Chat, pergunta de procedimento**: "What should we do when the e-commerce site is down?" Vai para o Knowledge Assistant; a resposta segue a estrutura do runbook (Sintomas, Diagnóstico, Mitigação, Pós-incidente).
-- **Idioma**: o seletor EN | PT no topo. A escolha fica salva no navegador, e `?lang=en` ou `?lang=pt` força o idioma.
-
-## Observações
-
-- Os dados são sintéticos. A marca fictícia, os runbooks e os cenários de incidente foram escritos para a demo e não são procedimentos operacionais.
-- Os valores dos dados (unidades de negócio como "Lojas Fisicas", categorias e status) ficam em português; a interface, os runbooks e as instruções estão em inglês.
-- A demo roda em um único workspace, sem row-level security nem acesso on-behalf-of-user. Num cenário real, quem vê custo de cloud e quem vê runbook não tem o mesmo perfil de acesso.
+- Dados sintéticos e marca fictícia. Os runbooks foram escritos para a demo e não são
+  procedimentos operacionais.
+- A demo roda em um workspace só, sem row-level security nem acesso em nome do usuário
+  (on-behalf-of). Em produção, dados de custo e runbooks teriam perfis de acesso diferentes.
+- O roteador foi testado com um punhado de perguntas por idioma, não com um conjunto
+  rotulado, então a precisão dele não está medida. A tag da rota em cada resposta serve
+  para pegar rotas erradas.
+- Respostas em português podem manter alguns títulos de runbook em inglês, como "E-commerce
+  Outage".
+- Os dados são um substituto das fontes reais. Conectar ServiceNow, Datadog e a tabela de
+  uso de faturamento da nuvem é o primeiro passo para produção.
